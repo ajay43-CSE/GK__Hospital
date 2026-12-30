@@ -1,0 +1,53 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Admin Sign In | GK Hospital</title>
+    <script>
+      try {
+        const savedTheme = localStorage.getItem("gk-admin-theme");
+        if (savedTheme === "light" || savedTheme === "dark") {
+          document.documentElement.dataset.theme = savedTheme;
+        }
+      } catch (error) {
+        console.warn("Admin theme preference could not be loaded.", error);
+      }
+    </script>
+    <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}" />
+    <style>
+      body { display: grid; min-height: 100vh; place-items: center; padding: 20px; }
+      .login-card { width: min(100%, 440px); background: var(--panel); border: 1px solid var(--border); border-radius: 22px; padding: 32px; box-shadow: 0 24px 70px rgba(0,0,0,.2); }
+      .login-header { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 22px; }
+      .login-header .brand { margin: 0; }
+      .login-card h1 { margin: 0 0 8px; }
+      .login-card p { color: var(--muted); margin: 0 0 24px; }
+      .login-card form { display: grid; gap: 14px; }
+      .login-card label { display: grid; gap: 7px; color: var(--muted); font-weight: 600; }
+      .login-card .error { min-height: 1.4em; }
+      .login-card a { color: var(--primary); }
+    </style>
+  </head>
+  <body>
+    <main class="login-card">
+      <div class="login-header">
+        <div class="brand">GK Hospital</div>
+        <button id="themeToggle" class="icon-button theme-toggle" type="button" aria-label="Switch to light mode" aria-pressed="true" title="Switch to light mode">
+          <svg data-theme-icon="light" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.93 4.93l1.42 1.42m11.3 11.3 1.42 1.42M2 12h2m16 0h2M4.93 19.07l1.42-1.42m11.3-11.3 1.42-1.42"/></svg>
+          <svg data-theme-icon="dark" viewBox="0 0 24 24" aria-hidden="true" hidden><path d="M20.9 13A9 9 0 0 1 11 3.1 9 9 0 1 0 20.9 13Z"/></svg>
+          <span id="themeToggleLabel">Light mode</span>
+        </button>
+      </div>
+      <h1>Administrator sign in</h1>
+      <p>Sign in with your authorized hospital administrator account.</p>
+      <form method="post">
+        <label>Username<input name="username" autocomplete="username" required /></label>
+        <label>Password<input name="password" type="password" autocomplete="current-password" required /></label>
+        <button type="submit">Sign in</button>
+        <div class="error">{{ error }}</div>
+      </form>
+      <p style="margin-top: 20px;"><a href="/">← Return to GK Hospital</a></p>
+    </main>
+    <script src="{{ url_for('static', filename='script.js') }}"></script>
+  </body>
+</html>

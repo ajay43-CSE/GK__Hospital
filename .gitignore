@@ -1,0 +1,7 @@
+admin-backend/.venv/
+admin-backend/__pycache__/
+**/__pycache__/
+*.py[cod]
+admin-backend/data/admin_config.json
+admin-backend/data/hospital_data.json
+admin-backend/public/uploads/

@@ -1,0 +1,172 @@
+{% extends "layout.html" %}
+{% block title %}Doctors | GK Hospital Admin{% endblock %}
+{% block page_heading %}Doctors{% endblock %}
+{% block content %}
+        <section class="panel">
+          <h2>Add Doctor</h2>
+          <form id="doctorForm" class="admin-form">
+            <div class="two-col">
+              <input id="doctorName" type="text" placeholder="Doctor name" required />
+              <select id="doctorDepartment"></select>
+            </div>
+            <div class="two-col">
+              <input id="doctorSpecialty" type="text" placeholder="Specialty" required />
+              <input id="doctorExperience" type="text" placeholder="Experience" required />
+            </div>
+            <div class="two-col">
+              <input id="doctorEducation" type="text" placeholder="Education" required />
+              <input id="doctorAvailability" type="text" placeholder="Availability" required />
+            </div>
+            <input id="doctorHours" type="text" placeholder="Consultation hours (optional)" />
+            <input id="doctorImage" type="url" placeholder="Image URL (optional)" />
+            <input id="doctorImageFile" type="file" accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp" />
+            <textarea id="doctorBio" placeholder="Doctor biography" required></textarea>
+            <textarea id="doctorConsultation" placeholder="Consultation focus" required></textarea>
+            <input id="doctorLocation" type="text" placeholder="Location" required />
+            <button type="submit">Save Doctor</button>
+            <div id="doctorMessage" class="message"></div>
+          </form>
+        </section>
+
+        <section class="panel section-gap">
+          <h2>All Doctors</h2>
+          <div id="doctorList" class="card-list"></div>
+        </section>
+    <dialog id="doctorEditDialog" class="doctor-edit-dialog" aria-labelledby="doctorEditTitle">
+      <form id="doctorEditForm" class="admin-form doctor-edit-form" enctype="multipart/form-data">
+        <header class="edit-dialog-header">
+          <div>
+            <p class="eyebrow">DOCTOR MANAGEMENT</p>
+            <h2 id="doctorEditTitle">Edit doctor profile</h2>
+            <p>Update the profile details used by the admin and public website.</p>
+          </div>
+          <button id="closeDoctorEdit" class="icon-button" type="button" aria-label="Close edit form">×</button>
+        </header>
+
+        <div class="edit-dialog-body">
+          <section class="edit-image-section">
+            <img id="doctorImagePreview" src="/image-fallback.svg" alt="Doctor profile preview" />
+            <div class="edit-image-fields">
+              <label>Profile image URL
+                <input id="editDoctorImage" name="image" type="text" autocomplete="url" placeholder="https://example.com/doctor.jpg" />
+              </label>
+              <label>Upload a new image
+                <input id="editDoctorImageFile" name="imageFile" type="file" accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp" />
+              </label>
+              <small>JPG, PNG, or WebP. Leave both unchanged to keep the current image.</small>
+            </div>
+          </section>
+
+          <div class="edit-fields-grid">
+            <label>Doctor name
+              <input id="editDoctorName" name="name" type="text" required />
+            </label>
+            <label>Department
+              <select id="editDoctorDepartment" name="departmentId" required></select>
+            </label>
+            <label>Specialization
+              <input id="editDoctorSpecialty" name="specialty" type="text" required />
+            </label>
+            <label>Qualification
+              <input id="editDoctorEducation" name="education" type="text" required />
+            </label>
+            <label>Years of experience
+              <input id="editDoctorExperience" name="experience" type="text" required />
+            </label>
+            <label>Consultation fee
+              <input id="editDoctorFee" name="consultationFee" type="number" min="0" step="0.01" placeholder="Not specified" />
+            </label>
+            <label>Available days
+              <input id="editDoctorAvailability" name="availability" type="text" required />
+            </label>
+            <label>Available timings
+              <input id="editDoctorHours" name="consultationHours" type="text" />
+            </label>
+            <label>Contact information
+              <input id="editDoctorPhone" name="contactPhone" type="tel" autocomplete="tel" />
+            </label>
+            <label>Email address
+              <input id="editDoctorEmail" name="email" type="email" autocomplete="email" />
+            </label>
+            <label>Languages
+              <input id="editDoctorLanguages" name="languages" type="text" placeholder="e.g. English, Tamil" />
+            </label>
+            <label>Hospital branch
+              <input id="editDoctorBranch" name="branch" type="text" />
+            </label>
+            <label>Appointment availability
+              <select id="editDoctorAppointmentAvailability" name="appointmentAvailability">
+                <option value="">Not specified</option>
+                <option value="true">Available for appointments</option>
+                <option value="false">Unavailable for appointments</option>
+              </select>
+            </label>
+            <label>Profile status
+              <select id="editDoctorActive" name="isActive">
+                <option value="">Not specified</option>
+                <option value="true">Active</option>
+                <option value="false">Inactive</option>
+              </select>
+            </label>
+            <label class="edit-field-wide">Biography / description
+              <textarea id="editDoctorBio" name="bio" required></textarea>
+            </label>
+            <label class="edit-field-wide">Consultation focus
+              <textarea id="editDoctorConsultation" name="consultation" required></textarea>
+            </label>
+          </div>
+          <div id="doctorEditMessage" class="message" role="status" aria-live="polite"></div>
+        </div>
+
+        <footer class="edit-dialog-footer">
+          <button id="cancelDoctorEdit" class="button-secondary" type="button">Cancel</button>
+          <button id="saveDoctorEdit" type="submit">Save Changes</button>
+        </footer>
+      </form>
+    </dialog>
+    <dialog id="doctorProfileDialog" class="doctor-profile-dialog" aria-labelledby="doctorProfileName">
+      <div class="doctor-profile-dialog-content">
+        <header class="doctor-profile-dialog-header">
+          <div>
+            <p class="eyebrow">DOCTOR MANAGEMENT</p>
+            <p>Complete doctor profile</p>
+          </div>
+          <button id="closeDoctorProfile" class="icon-button" type="button" aria-label="Close doctor profile">×</button>
+        </header>
+        <p id="doctorProfileMessage" class="message doctor-profile-message" role="status" aria-live="polite"></p>
+        <article id="doctorProfileContent" class="doctor-profile-content" hidden>
+          <section class="doctor-profile-summary">
+            <img id="doctorProfileImage" src="/image-fallback.svg" alt="" />
+            <div>
+              <h2 id="doctorProfileName"></h2>
+              <p id="doctorProfileSpecialty"></p>
+              <p id="doctorProfileDepartment"></p>
+            </div>
+          </section>
+          <dl class="doctor-profile-grid">
+            <div><dt>Qualification</dt><dd id="doctorProfileEducation"></dd></div>
+            <div><dt>Experience</dt><dd id="doctorProfileExperience"></dd></div>
+            <div><dt>Consultation fee</dt><dd id="doctorProfileFee"></dd></div>
+            <div><dt>Available days</dt><dd id="doctorProfileAvailability"></dd></div>
+            <div><dt>Available timings</dt><dd id="doctorProfileHours"></dd></div>
+            <div><dt>Languages</dt><dd id="doctorProfileLanguages"></dd></div>
+            <div><dt>Hospital branch</dt><dd id="doctorProfileBranch"></dd></div>
+            <div><dt>Appointment availability</dt><dd id="doctorProfileAppointmentAvailability"></dd></div>
+            <div><dt>Profile status</dt><dd id="doctorProfileStatus"></dd></div>
+            <div><dt>Contact information</dt><dd id="doctorProfilePhone"></dd></div>
+            <div class="doctor-profile-wide"><dt>Email address</dt><dd id="doctorProfileEmail"></dd></div>
+          </dl>
+          <section class="doctor-profile-text">
+            <h3>Biography</h3>
+            <p id="doctorProfileBio"></p>
+            <h3>Consultation focus</h3>
+            <p id="doctorProfileConsultation"></p>
+          </section>
+        </article>
+        <footer class="doctor-profile-dialog-footer">
+          <button id="backToDoctors" class="button-secondary" type="button">Back to doctors</button>
+          <button id="editDoctorProfile" type="button">Edit Profile</button>
+        </footer>
+      </div>
+    </dialog>
+{% endblock %}

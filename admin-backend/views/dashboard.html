@@ -1,0 +1,177 @@
+{% extends "layout.html" %}
+{% block title %}Dashboard | GK Hospital Admin{% endblock %}
+{% block page_heading %}Dashboard{% endblock %}
+{% block content %}
+<div class="page-intro"><p>Welcome back. Here is what is happening at your hospital today.</p><span class="dashboard-date">Hospital overview</span></div>
+<section id="overview" class="cards">
+  <article class="card"><span class="stat-icon">✚</span><h3>Total Departments</h3><div class="number" id="departmentCount">{{ data.departments|length }}</div><a href="/admin/departments" class="card-link">Manage departments <span aria-hidden="true">→</span></a></article>
+  <article class="card"><span class="stat-icon">♙</span><h3>Total Doctors</h3><div class="number" id="doctorCount">{{ data.doctors|length }}</div><a href="/admin/doctors" class="card-link">View medical team <span aria-hidden="true">→</span></a></article>
+  <article class="card"><span class="stat-icon">▦</span><h3>Appointments</h3><div class="number" id="appointmentCount">{{ data.appointments|length }}</div><a href="/admin/appointments" class="card-link">Review bookings <span aria-hidden="true">→</span></a></article>
+  <article class="card"><span class="stat-icon">✉</span><h3>Enquiries</h3><div class="number" id="enquiryCount">{{ data.contacts|length }}</div><a href="/admin/enquiries" class="card-link">Open inbox <span aria-hidden="true">→</span></a></article>
+</section>
+
+<section class="panel section-gap" id="hospital-settings">
+  <div class="section-heading"><div><h2>Hospital information</h2><p>Keep your public contact and service details up to date.</p></div><span class="panel-mark">SETTINGS</span></div>
+  <form id="hospitalForm" class="admin-form dashboard-form">
+    <div class="row"><input id="hospitalName" type="text" placeholder="Hospital name" required /><input id="hospitalTagline" type="text" placeholder="Tagline" required /></div>
+    <input id="hospitalAddress" type="text" placeholder="Address" required />
+    <div class="row"><input id="hospitalPhone" type="tel" placeholder="Phone" required /><input id="hospitalEmail" type="email" placeholder="Email" required /></div>
+    <input id="hospitalHours" type="text" placeholder="Consultation hours and emergency hours" required />
+    <div class="form-actions"><button type="submit">Save hospital information</button><div id="hospitalMessage" class="message" aria-live="polite"></div></div>
+  </form>
+</section>
+
+<section class="grid section-gap">
+  <div class="panel" id="manage-departments">
+    <div class="section-heading"><div><h2>Add Department</h2><p>Add a specialty to your hospital.</p></div></div>
+    <form id="departmentForm" class="admin-form">
+      <input id="departmentName" type="text" placeholder="Department name" required />
+      <textarea id="departmentDescription" placeholder="Department description"></textarea>
+      <div class="form-actions"><button type="submit">Save Department</button><div id="departmentMessage" class="message"></div></div>
+    </form>
+  </div>
+  <div class="panel" id="manage-doctors">
+    <div class="section-heading"><div><h2>Add Doctor</h2><p>Add a specialist to your medical team.</p></div></div>
+    <form id="doctorForm" class="admin-form">
+      <div class="row"><input id="doctorName" type="text" placeholder="Doctor name" required /><select id="doctorDepartment" aria-label="Doctor department"></select></div>
+      <div class="row"><input id="doctorSpecialty" type="text" placeholder="Specialty" required /><input id="doctorExperience" type="text" placeholder="Experience" required /></div>
+      <div class="row"><input id="doctorEducation" type="text" placeholder="Education" required /><input id="doctorAvailability" type="text" placeholder="Availability" required /></div>
+      <input id="doctorImage" type="url" placeholder="Image URL (optional)" />
+      <textarea id="doctorBio" placeholder="Doctor biography" required></textarea>
+      <textarea id="doctorConsultation" placeholder="Consultation focus" required></textarea>
+      <input id="doctorLocation" type="text" placeholder="Location" required />
+      <div class="form-actions"><button type="submit">Save Doctor</button><div id="doctorMessage" class="message"></div></div>
+    </form>
+  </div>
+</section>
+
+<section class="panel section-gap" id="appointments">
+  <div class="section-heading"><div><h2>Recent Appointments</h2><p>Latest patient booking requests.</p></div><a class="text-link" href="/admin/appointments">View all appointments →</a></div>
+  <div class="table-wrap"><table><thead><tr><th>Patient</th><th>Department</th><th>Doctor</th><th>Date</th><th>Time</th><th>Status</th></tr></thead><tbody id="appointmentsTable"></tbody></table></div>
+</section>
+<section class="panel section-gap" id="enquiries">
+  <div class="section-heading"><div><h2>Enquiries</h2><p>Messages from your patients.</p></div><a class="text-link" href="/admin/enquiries">View inbox →</a></div>
+  <div class="table-wrap"><table><thead><tr><th>Name</th><th>Email</th><th>Mobile</th><th>Department</th><th>Subject</th><th>Message</th><th>Submitted</th><th>Status</th></tr></thead><tbody id="enquiriesTable"></tbody></table></div>
+</section>
+{% endblock %}
+{% block scripts %}
+<script>
+  async function readJsonResponse(response) {
+    const body = await response.text();
+    if (!body.trim()) throw new Error('The server returned an empty response.');
+    let data;
+    try {
+      data = JSON.parse(body);
+    } catch {
+      throw new Error('The server returned an invalid response.');
+    }
+    if (!data || typeof data !== 'object' || Array.isArray(data)) {
+      throw new Error('The server returned an invalid response.');
+    }
+    return data;
+  }
+
+  async function getJson(url, options) {
+    const response = await fetch(url, options);
+    if (response.status === 401) {
+      window.location.href = '/admin/login';
+      throw new Error('Please sign in again.');
+    }
+    const data = await readJsonResponse(response);
+    if (!response.ok || data.success === false) throw new Error(data.message || data.error || 'Unable to complete the request.');
+    return data;
+  }
+
+  function escapeHtml(value) {
+    return String(value ?? '').replace(/[&<>"']/g, character => ({
+      '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+    })[character]);
+  }
+
+  async function loadDashboard() {
+    const [departments, doctors, appointments, contacts, hospitalResult] = await Promise.all([
+      getJson('/api/departments'), getJson('/api/doctors'), getJson('/api/appointments'),
+      getJson('/api/contacts'), getJson('/api/hospital')
+    ]);
+    document.getElementById('departmentCount').textContent = departments.departments.length;
+    document.getElementById('doctorCount').textContent = doctors.doctors.length;
+    document.getElementById('appointmentCount').textContent = appointments.appointments.length;
+    document.getElementById('enquiryCount').textContent = contacts.contacts.length;
+    const hospital = hospitalResult.hospital;
+    document.getElementById('hospitalName').value = hospital.name || '';
+    document.getElementById('hospitalTagline').value = hospital.tagline || '';
+    document.getElementById('hospitalAddress').value = hospital.address || '';
+    document.getElementById('hospitalPhone').value = hospital.phone || '';
+    document.getElementById('hospitalEmail').value = hospital.email || '';
+    document.getElementById('hospitalHours').value = hospital.hours || '';
+    document.getElementById('doctorDepartment').innerHTML = departments.departments.map(dep =>
+      `<option value="${escapeHtml(dep.id)}">${escapeHtml(dep.name)}</option>`
+    ).join('');
+    document.getElementById('appointmentsTable').innerHTML = appointments.appointments.slice().reverse().slice(0, 10).map(appointment => {
+      const doctor = doctors.doctors.find(doc => doc.id === Number(appointment.doctorId));
+      const department = departments.departments.find(dep => dep.id === appointment.department);
+      return `<tr><td>${escapeHtml(appointment.patientName)}</td><td>${escapeHtml(department ? department.name : appointment.department)}</td><td>${escapeHtml(doctor ? doctor.name : 'N/A')}</td><td>${escapeHtml(appointment.date)}</td><td>${escapeHtml(appointment.time)}</td><td><span class="status-tag ${escapeHtml(appointment.status)}">${escapeHtml(appointment.status)}</span></td></tr>`;
+    }).join('');
+    document.getElementById('enquiriesTable').innerHTML = contacts.contacts.slice().reverse().map(contact =>
+      `<tr><td>${escapeHtml(contact.name)}</td><td>${escapeHtml(contact.email)}</td><td>${escapeHtml(contact.mobile || '—')}</td><td>${escapeHtml(contact.department || '—')}</td><td>${escapeHtml(contact.subject || '—')}</td><td>${escapeHtml(contact.message || contact.query || '')}</td><td>${escapeHtml(contact.createdAt || '—')}</td><td>${escapeHtml(contact.status || 'open')}</td></tr>`
+    ).join('');
+  }
+
+  document.getElementById('departmentForm').addEventListener('submit', async function(event) {
+    event.preventDefault();
+    const message = document.getElementById('departmentMessage');
+    try {
+      const result = await getJson('/api/departments', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({
+        name: document.getElementById('departmentName').value.trim(),
+        description: document.getElementById('departmentDescription').value.trim()
+      }) });
+      message.className = 'message success'; message.textContent = result.message; this.reset();
+      await loadDashboard();
+    } catch (error) { message.className = 'message error'; message.textContent = error.message || 'Failed to add department.'; }
+  });
+
+  document.getElementById('doctorForm').addEventListener('submit', async function(event) {
+    event.preventDefault();
+    const payload = {
+      name: document.getElementById('doctorName').value.trim(),
+      departmentId: document.getElementById('doctorDepartment').value,
+      specialty: document.getElementById('doctorSpecialty').value.trim(),
+      experience: document.getElementById('doctorExperience').value.trim(),
+      education: document.getElementById('doctorEducation').value.trim(),
+      availability: document.getElementById('doctorAvailability').value.trim(),
+      image: document.getElementById('doctorImage').value.trim(),
+      bio: document.getElementById('doctorBio').value.trim(),
+      consultation: document.getElementById('doctorConsultation').value.trim(),
+      location: document.getElementById('doctorLocation').value.trim()
+    };
+    const message = document.getElementById('doctorMessage');
+    try {
+      const result = await getJson('/api/doctors', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
+      message.className = 'message success'; message.textContent = result.message; this.reset();
+      await loadDashboard();
+    } catch (error) { message.className = 'message error'; message.textContent = error.message || 'Failed to add doctor.'; }
+  });
+
+  document.getElementById('hospitalForm').addEventListener('submit', async function(event) {
+    event.preventDefault();
+    const payload = {
+      name: document.getElementById('hospitalName').value.trim(),
+      tagline: document.getElementById('hospitalTagline').value.trim(),
+      address: document.getElementById('hospitalAddress').value.trim(),
+      phone: document.getElementById('hospitalPhone').value.trim(),
+      email: document.getElementById('hospitalEmail').value.trim(),
+      hours: document.getElementById('hospitalHours').value.trim()
+    };
+    const message = document.getElementById('hospitalMessage');
+    try {
+      const result = await getJson('/api/hospital', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
+      message.className = 'message success'; message.textContent = result.message;
+    } catch (error) { message.className = 'message error'; message.textContent = error.message || 'Failed to update hospital information.'; }
+  });
+
+  loadDashboard().catch(error => {
+    const message = document.getElementById('hospitalMessage');
+    message.className = 'message error'; message.textContent = error.message || 'Unable to load admin data.';
+  });
+</script>
+{% endblock %}

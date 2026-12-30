@@ -1,0 +1,19 @@
+{% extends "layout.html" %}
+{% block title %}Departments | GK Hospital Admin{% endblock %}
+{% block page_heading %}Departments{% endblock %}
+{% block content %}
+        <section class="panel">
+          <h2>Add Department</h2>
+          <form id="departmentForm" class="admin-form">
+            <input id="departmentName" type="text" placeholder="Department name" required />
+            <textarea id="departmentDescription" placeholder="Department description"></textarea>
+            <button type="submit">Save Department</button>
+            <div id="departmentMessage" class="message"></div>
+          </form>
+        </section>
+
+        <section class="panel section-gap">
+          <h2>All Departments</h2>
+          <div id="departmentList" class="card-list"></div>
+        </section>
+{% endblock %}
