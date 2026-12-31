@@ -12,8 +12,10 @@ from time import monotonic
 from werkzeug.exceptions import HTTPException
 from werkzeug.security import check_password_hash
 from werkzeug.utils import secure_filename
-from urllib.parse import urlparse
-from flask import Flask, jsonify, render_template, request, redirect, send_from_directory, session, url_for
+from urllib.parse import parse_qs, quote, urlparse
+from urllib.request import Request as UrlRequest, urlopen
+from urllib.error import HTTPError, URLError
+from flask import Flask, g, has_request_context, jsonify, render_template, request, redirect, send_from_directory, session, url_for
 
 app = Flask(__name__, template_folder="views", static_folder="public")
 BASE_DIR = Path(__file__).resolve().parent
@@ -27,6 +29,12 @@ CONTACT_RATE_LIMIT = 5
 CONTACT_RATE_WINDOW_SECONDS = 15 * 60
 CONTACT_RATE_LOCK = Lock()
 CONTACT_RATE_ATTEMPTS = {}
+IS_VERCEL = os.environ.get("VERCEL") == "1"
+DATABASE_URL = os.environ.get("DATABASE_URL", "").strip()
+SUPABASE_URL = os.environ.get("SUPABASE_URL", "").rstrip("/")
+SUPABASE_SERVICE_ROLE_KEY = os.environ.get("SUPABASE_SERVICE_ROLE_KEY", "")
+SUPABASE_STORAGE_BUCKET = os.environ.get("SUPABASE_STORAGE_BUCKET", "doctor-images")
+MAX_DOCTOR_PHOTO_SIZE = 5 * 1024 * 1024
 
 
 def read_admin_config():
@@ -39,16 +47,33 @@ def read_admin_config():
     return config
 
 
+if IS_VERCEL:
+    required_vercel_settings = {
+        "DATABASE_URL": DATABASE_URL,
+        "GK_ADMIN_USERNAME": os.environ.get("GK_ADMIN_USERNAME", ""),
+        "GK_ADMIN_PASSWORD_HASH": os.environ.get("GK_ADMIN_PASSWORD_HASH", ""),
+        "GK_SECRET_KEY": os.environ.get("GK_SECRET_KEY", ""),
+        "SUPABASE_URL": SUPABASE_URL,
+        "SUPABASE_SERVICE_ROLE_KEY": SUPABASE_SERVICE_ROLE_KEY,
+    }
+    missing_vercel_settings = [name for name, value in required_vercel_settings.items() if not value]
+    if missing_vercel_settings:
+        raise RuntimeError(
+            "Missing required Vercel environment variables: "
+            + ", ".join(missing_vercel_settings)
+        )
+
 app.secret_key = os.environ.get("GK_SECRET_KEY") or read_admin_config().get("secret_key") or secrets.token_hex(32)
 app.config.update(
     SESSION_COOKIE_HTTPONLY=True,
     SESSION_COOKIE_SAMESITE="Lax",
-    SESSION_COOKIE_SECURE=os.environ.get("GK_COOKIE_SECURE", "").lower() == "true",
+    SESSION_COOKIE_SECURE=IS_VERCEL or os.environ.get("GK_COOKIE_SECURE", "").lower() == "true",
     PERMANENT_SESSION_LIFETIME=timedelta(hours=8),
     MAX_CONTENT_LENGTH=5 * 1024 * 1024,
 )
 
 PUBLIC_API_ROUTES = {
+    ("GET", "/api/config"),
     ("GET", "/api/departments"),
     ("GET", "/api/doctors"),
     ("GET", "/api/catalog"),
@@ -206,18 +231,176 @@ def save_doctor_photo(uploaded_image, doctor_id):
         return None, "Doctor photos must be JPG, PNG, or WebP images."
     signature = uploaded_image.stream.read(12)
     uploaded_image.stream.seek(0)
-    valid_signature = (
-        (extension in {".jpg", ".jpeg"} and signature.startswith(b"\xff\xd8\xff"))
-        or (extension == ".png" and signature.startswith(b"\x89PNG\r\n\x1a\n"))
-        or (extension == ".webp" and signature.startswith(b"RIFF") and signature[8:12] == b"WEBP")
-    )
-    if not valid_signature:
+    if not valid_doctor_photo_signature(extension, signature):
         return None, "The uploaded file does not match a supported image format."
     filename = f"doctor-{doctor_id}-{secrets.token_hex(8)}{extension}"
+    if IS_VERCEL:
+        image_url = upload_supabase_object(
+            filename,
+            uploaded_image.read(),
+            uploaded_image.mimetype or "application/octet-stream",
+        )
+        return image_url, None
     upload_dir = BASE_DIR / "public" / "uploads"
     upload_dir.mkdir(parents=True, exist_ok=True)
     uploaded_image.save(upload_dir / secure_filename(filename))
     return url_for("static", filename=f"uploads/{filename}"), None
+
+
+def valid_doctor_photo_signature(extension, signature):
+    return (
+        (extension in {".jpg", ".jpeg"} and signature.startswith(b"\xff\xd8\xff"))
+        or (extension == ".png" and signature.startswith(b"\x89PNG\r\n\x1a\n"))
+        or (extension == ".webp" and signature.startswith(b"RIFF") and signature[8:12] == b"WEBP")
+    )
+
+
+def upload_supabase_object(filename, content, content_type, upsert=False):
+    if not SUPABASE_URL or not SUPABASE_SERVICE_ROLE_KEY:
+        raise RuntimeError("Supabase Storage is not configured for doctor photo uploads.")
+    bucket = quote(SUPABASE_STORAGE_BUCKET, safe="")
+    object_name = quote(filename, safe="/")
+    endpoint = f"{SUPABASE_URL}/storage/v1/object/{bucket}/{object_name}"
+    upload_request = UrlRequest(
+        endpoint,
+        data=content,
+        headers={
+            "Authorization": f"Bearer {SUPABASE_SERVICE_ROLE_KEY}",
+            "apikey": SUPABASE_SERVICE_ROLE_KEY,
+            "Content-Type": content_type,
+            "x-upsert": "true" if upsert else "false",
+        },
+        method="POST",
+    )
+    try:
+        with urlopen(upload_request, timeout=30) as response:
+            if response.status not in {200, 201}:
+                raise RuntimeError(f"Supabase Storage returned HTTP {response.status}.")
+    except HTTPError as error:
+        raise RuntimeError(f"Supabase Storage rejected the photo upload (HTTP {error.code}).") from error
+    except URLError as error:
+        raise RuntimeError("Supabase Storage could not be reached for the photo upload.") from error
+    return f"{SUPABASE_URL}/storage/v1/object/public/{bucket}/{object_name}"
+
+
+def verify_supabase_upload(object_name):
+    match = re.fullmatch(
+        r"doctor-photos/([a-f0-9]{32}\.(?:jpg|jpeg|png|webp))",
+        object_name,
+    )
+    if not match:
+        raise ValueError("The uploaded doctor photo reference is invalid.")
+
+    filename = match.group(1)
+    extension = Path(filename).suffix.lower()
+    bucket = quote(SUPABASE_STORAGE_BUCKET, safe="")
+    encoded_object_name = quote(object_name, safe="/")
+    endpoint = (
+        f"{SUPABASE_URL}/storage/v1/object/{bucket}/{encoded_object_name}"
+    )
+    download_request = UrlRequest(
+        endpoint,
+        headers={
+            "Authorization": f"Bearer {SUPABASE_SERVICE_ROLE_KEY}",
+            "apikey": SUPABASE_SERVICE_ROLE_KEY,
+        },
+        method="GET",
+    )
+    try:
+        with urlopen(download_request, timeout=30) as response:
+            content = response.read(MAX_DOCTOR_PHOTO_SIZE + 1)
+    except HTTPError as error:
+        raise RuntimeError(
+            f"Supabase Storage could not verify the uploaded photo (HTTP {error.code})."
+        ) from error
+    except URLError as error:
+        raise RuntimeError("Supabase Storage could not be reached to verify the photo.") from error
+
+    if len(content) > MAX_DOCTOR_PHOTO_SIZE:
+        discard_supabase_object(object_name)
+        raise ValueError("Doctor photos must be 5 MB or smaller.")
+    if not valid_doctor_photo_signature(extension, content[:12]):
+        discard_supabase_object(object_name)
+        raise ValueError("The uploaded file does not match a supported image format.")
+
+    return f"{SUPABASE_URL}/storage/v1/object/public/{bucket}/{encoded_object_name}"
+
+
+def discard_supabase_object(object_name):
+    bucket = quote(SUPABASE_STORAGE_BUCKET, safe="")
+    endpoint = f"{SUPABASE_URL}/storage/v1/object/{bucket}"
+    delete_request = UrlRequest(
+        endpoint,
+        data=json.dumps({"prefixes": [object_name]}).encode("utf-8"),
+        headers={
+            "Authorization": f"Bearer {SUPABASE_SERVICE_ROLE_KEY}",
+            "apikey": SUPABASE_SERVICE_ROLE_KEY,
+            "Content-Type": "application/json",
+        },
+        method="DELETE",
+    )
+    try:
+        with urlopen(delete_request, timeout=15):
+            pass
+    except (HTTPError, URLError):
+        app.logger.warning("Could not remove an unverified doctor photo from Supabase Storage.")
+
+
+def create_supabase_upload_ticket(filename):
+    extension = Path(filename).suffix.lower()
+    content_types = {
+        ".jpg": "image/jpeg",
+        ".jpeg": "image/jpeg",
+        ".png": "image/png",
+        ".webp": "image/webp",
+    }
+    content_type = content_types.get(extension)
+    if not content_type:
+        raise ValueError("Doctor photos must be JPG, PNG, or WebP images.")
+
+    object_name = f"doctor-photos/{secrets.token_hex(16)}{extension}"
+    bucket = quote(SUPABASE_STORAGE_BUCKET, safe="")
+    encoded_object_name = quote(object_name, safe="/")
+    endpoint = (
+        f"{SUPABASE_URL}/storage/v1/object/upload/sign/{bucket}/{encoded_object_name}"
+    )
+    sign_request = UrlRequest(
+        endpoint,
+        data=b"{}",
+        headers={
+            "Authorization": f"Bearer {SUPABASE_SERVICE_ROLE_KEY}",
+            "apikey": SUPABASE_SERVICE_ROLE_KEY,
+            "Content-Type": "application/json",
+        },
+        method="POST",
+    )
+    try:
+        with urlopen(sign_request, timeout=15) as response:
+            if response.status not in {200, 201}:
+                raise RuntimeError(f"Supabase Storage returned HTTP {response.status}.")
+            signed_result = json.loads(response.read().decode("utf-8"))
+    except HTTPError as error:
+        raise RuntimeError(
+            f"Supabase Storage rejected the upload request (HTTP {error.code})."
+        ) from error
+    except URLError as error:
+        raise RuntimeError("Supabase Storage could not be reached.") from error
+
+    relative_signed_url = signed_result.get("url")
+    if not isinstance(relative_signed_url, str) or not relative_signed_url.startswith(
+        "/object/upload/sign/"
+    ):
+        raise RuntimeError("Supabase Storage returned an invalid signed upload URL.")
+    upload_url = f"{SUPABASE_URL}/storage/v1{relative_signed_url}"
+    token = parse_qs(urlparse(upload_url).query).get("token", [""])[0]
+    if not token:
+        raise RuntimeError("Supabase Storage did not return an upload token.")
+
+    return {
+        "uploadUrl": upload_url,
+        "path": object_name,
+        "contentType": content_type,
+    }
 
 
 def duplicate_doctor_image(data, image, excluding_id=None):
@@ -327,6 +510,10 @@ def normalize_doctor_images(data):
 
 def read_data():
     with DATA_LOCK:
+        if IS_VERCEL and not DATABASE_URL:
+            raise RuntimeError("DATABASE_URL is required to persist hospital data on Vercel.")
+        if DATABASE_URL:
+            return read_database_data()
         ensure_data_file()
         if CATALOG_SEED_FILE.exists():
             with CATALOG_SEED_FILE.open("r", encoding="utf-8") as seed_file:
@@ -343,7 +530,60 @@ def read_data():
         return data
 
 
+def psycopg_module():
+    try:
+        import psycopg
+    except ImportError as error:
+        raise RuntimeError("Install psycopg to use the PostgreSQL data store.") from error
+    return psycopg
+
+
+def database_connection():
+    psycopg = psycopg_module()
+    if has_request_context():
+        connection = getattr(g, "hospital_data_connection", None)
+        if connection is None:
+            connection = psycopg.connect(
+                DATABASE_URL,
+                connect_timeout=10,
+                prepare_threshold=None,
+            )
+            g.hospital_data_connection = connection
+        return connection, False
+    return psycopg.connect(
+        DATABASE_URL,
+        connect_timeout=10,
+        prepare_threshold=None,
+    ), True
+
+
+def read_database_data():
+    connection, should_close = database_connection()
+    try:
+        cursor = connection.execute(
+            "SELECT data FROM public.hospital_state WHERE id = 1"
+            + (" FOR UPDATE" if has_request_context() and request.method in {"POST", "PUT", "PATCH", "DELETE"} else "")
+        )
+        row = cursor.fetchone()
+        if row is None:
+            raise RuntimeError(
+                "Hospital data is not initialized in PostgreSQL. Run the explicit JSON migration first."
+            )
+        data = row[0]
+        if not isinstance(data, dict):
+            raise ValueError("The hospital_state database row must contain a JSON object.")
+        return data
+    finally:
+        if should_close:
+            connection.close()
+
+
 def write_data(data):
+    if IS_VERCEL and not DATABASE_URL:
+        raise RuntimeError("DATABASE_URL is required to persist hospital data on Vercel.")
+    if DATABASE_URL:
+        write_database_data(data)
+        return
     with DATA_LOCK:
         temporary_file = DATA_FILE.with_name(f"{DATA_FILE.name}.{secrets.token_hex(8)}.tmp")
         try:
@@ -357,6 +597,54 @@ def write_data(data):
                 temporary_file.unlink()
             except FileNotFoundError:
                 pass
+
+
+def write_database_data(data):
+    psycopg = psycopg_module()
+    from psycopg.types.json import Jsonb
+
+    connection, should_close = database_connection()
+    try:
+        cursor = connection.execute(
+            "UPDATE public.hospital_state SET data = %s, updated_at = now() WHERE id = 1",
+            (Jsonb(data),),
+        )
+        if cursor.rowcount != 1:
+            raise RuntimeError(
+                "Hospital data is not initialized in PostgreSQL. Run the explicit JSON migration first."
+            )
+        if should_close:
+            connection.commit()
+    except psycopg.Error:
+        if should_close:
+            connection.rollback()
+        raise
+    finally:
+        if should_close:
+            connection.close()
+
+
+@app.after_request
+def finish_database_transaction(response):
+    connection = g.pop("hospital_data_connection", None)
+    if connection is None:
+        return response
+    psycopg = psycopg_module()
+    try:
+        if response.status_code < 400:
+            connection.commit()
+        else:
+            connection.rollback()
+    except psycopg.Error:
+        connection.rollback()
+        app.logger.exception("Unable to finish the hospital data transaction.")
+        if request.path.startswith("/api/"):
+            response = app.make_response(api_error("Unable to save hospital data. Please try again.", 500))
+        else:
+            response = app.make_response(("Internal Server Error", 500))
+    finally:
+        connection.close()
+    return response
 
 
 @app.route("/")
@@ -459,6 +747,11 @@ def get_departments():
     return jsonify({"departments": data.get("departments", [])})
 
 
+@app.route("/api/config", methods=["GET"])
+def get_public_config():
+    return jsonify({"directDoctorPhotoUploads": IS_VERCEL})
+
+
 @app.route("/api/departments", methods=["POST"])
 def add_department():
     payload = json_payload()
@@ -488,6 +781,30 @@ def add_department():
 def get_doctors():
     data = read_data()
     return jsonify({"doctors": data.get("doctors", [])})
+
+
+@app.route("/api/doctor-photo-uploads", methods=["POST"])
+@admin_required
+def create_doctor_photo_upload():
+    filename = text_field(json_payload(), "filename")
+    if not filename:
+        return api_error("Choose a doctor photo to upload.", 400)
+    try:
+        upload_ticket = create_supabase_upload_ticket(filename)
+    except ValueError as error:
+        return api_error(str(error), 400)
+    return jsonify(upload_ticket)
+
+
+@app.route("/api/doctor-photo-uploads/complete", methods=["POST"])
+@admin_required
+def complete_doctor_photo_upload():
+    object_name = text_field(json_payload(), "path")
+    try:
+        image_url = verify_supabase_upload(object_name)
+    except ValueError as error:
+        return api_error(str(error), 400)
+    return jsonify({"publicUrl": image_url})
 
 
 @app.route("/api/doctors/<int:doctor_id>", methods=["GET"])

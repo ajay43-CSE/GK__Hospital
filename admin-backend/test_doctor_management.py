@@ -5,6 +5,8 @@ from pathlib import Path
 import shutil
 import tempfile
 import unittest
+from unittest.mock import patch
+from werkzeug.datastructures import FileStorage
 
 import app as hospital
 
@@ -155,6 +157,25 @@ class DoctorManagementTests(unittest.TestCase):
         self.assertNotEqual(saved_urls[0], saved_urls[1])
         self.assertEqual(self.client.get(saved_urls[0]).status_code, 404)
         self.assertEqual(self.client.get(f"/api/doctors/{doctor_id}").get_json()["doctor"]["image"], saved_urls[1])
+
+    def test_vercel_upload_uses_supabase_storage(self):
+        png = base64.b64decode(
+            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
+        )
+        uploaded_image = FileStorage(
+            stream=io.BytesIO(png),
+            filename="doctor.png",
+            content_type="image/png",
+        )
+        expected_url = "https://project.supabase.co/storage/v1/object/public/doctor-images/doctor.png"
+        with patch.object(hospital, "IS_VERCEL", True), patch.object(
+            hospital, "upload_supabase_object", return_value=expected_url
+        ) as upload:
+            image_url, error = hospital.save_doctor_photo(uploaded_image, 12)
+
+        self.assertIsNone(error)
+        self.assertEqual(image_url, expected_url)
+        self.assertEqual(upload.call_args.args[1], png)
 
 
 if __name__ == "__main__":

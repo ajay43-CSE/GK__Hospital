@@ -12,6 +12,10 @@ the current project easy to run locally without a separate database service.
 - **Data storage:** JSON file (`data/hospital_data.json`); no SQL database
 - **API:** Flask JSON endpoints using the Fetch API from the website
 
+For Vercel production deployments, hospital records use Supabase PostgreSQL
+and uploaded doctor photos use Supabase Storage. See the root README for the
+Vercel environment variables and the guarded data migration procedure.
+
 ## Run locally
 
 From `admin-backend`, install the listed dependency and configure an administrator
@@ -46,6 +50,13 @@ signing in.
 For an HTTPS deployment, use a persistent random `GK_SECRET_KEY`, set
 `GK_COOKIE_SECURE=true`, and run behind a production WSGI server and HTTPS
 reverse proxy. Do not expose Flask's development server to the public internet.
+
+The application uses local JSON storage unless `DATABASE_URL` is set. Vercel
+requires `DATABASE_URL`, Supabase Storage credentials, and the administrator
+and session environment variables; it intentionally does not fall back to
+ephemeral function storage. Before importing local records, the migration
+script makes a backup under `data/backups/` and refuses to replace an existing
+production state row.
 
 ## Updating sample content
 

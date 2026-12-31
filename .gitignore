@@ -2,6 +2,10 @@ admin-backend/.venv/
 admin-backend/__pycache__/
 **/__pycache__/
 *.py[cod]
+.vercel/
+.env
+.env.*
 admin-backend/data/admin_config.json
 admin-backend/data/hospital_data.json
+admin-backend/data/backups/
 admin-backend/public/uploads/

@@ -31,6 +31,31 @@ async function apiRequest(url, options = {}) {
   return result;
 }
 
+async function uploadDoctorPhoto(file) {
+  const ticket = await apiRequest("/api/doctor-photo-uploads", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ filename: file.name })
+  });
+  const response = await fetch(ticket.uploadUrl, {
+    method: "PUT",
+    headers: {
+      "Content-Type": ticket.contentType,
+      "x-upsert": "false"
+    },
+    body: file
+  });
+  if (!response.ok) {
+    throw new Error(`Doctor photo upload failed (HTTP ${response.status}).`);
+  }
+  const verification = await apiRequest("/api/doctor-photo-uploads/complete", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ path: ticket.path })
+  });
+  return verification.publicUrl;
+}
+
 function showMessage(element, text, type = "success") {
   if (!element) return;
   element.textContent = text;
@@ -142,6 +167,8 @@ async function initializeDoctorPage() {
   const profileEditButton = document.getElementById("editDoctorProfile");
   if (!form || !list || !departmentSelect || !editDialog || !editForm || !saveButton ||
       !profileDialog || !profileMessage || !profileContent || !profileEditButton) return;
+  const uploadConfig = await apiRequest("/api/config");
+  const useDirectUploads = uploadConfig.directDoctorPhotoUploads === true;
   let previewObjectUrl = null;
   let departmentRecords = [];
 
@@ -341,8 +368,15 @@ async function initializeDoctorPage() {
       ["location", "doctorLocation"]
     ].forEach(([key, id]) => payload.append(key, document.getElementById(id).value.trim()));
     const imageFile = document.getElementById("doctorImageFile");
-    if (imageFile && imageFile.files[0]) payload.append("imageFile", imageFile.files[0]);
     try {
+      if (imageFile && imageFile.files[0]) {
+        if (useDirectUploads) {
+          showMessage(message, "Uploading doctor photo...", "");
+          payload.set("image", await uploadDoctorPhoto(imageFile.files[0]));
+        } else {
+          payload.append("imageFile", imageFile.files[0]);
+        }
+      }
       const result = await apiRequest("/api/doctors", {
         method: "POST",
         body: payload
@@ -407,6 +441,12 @@ async function initializeDoctorPage() {
     saveButton.textContent = "Saving...";
     showMessage(editMessage, "Saving doctor details...", "");
     try {
+      const selectedImage = imageFileInput.files[0];
+      if (selectedImage && useDirectUploads) {
+        showMessage(editMessage, "Uploading doctor photo...", "");
+        payload.set("image", await uploadDoctorPhoto(selectedImage));
+        payload.delete("imageFile");
+      }
       const result = await apiRequest(`/api/doctors/${encodeURIComponent(doctorId)}`, {
         method: "PUT",
         body: payload
